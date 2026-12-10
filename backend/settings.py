@@ -11,3 +11,6 @@ SAMPLING_STEPS = 100
 SAMPLING_OPTIONS = (20, 50, 100)
 if not 1 <= MAX_PATCHES <= 64 or not 1 <= MAX_PENDING_JOBS <= 100 or MAX_UPLOAD_BYTES <= 0:
     raise ValueError("Invalid SRM limits.")
+# SRM_DEMO_MODE=1 swaps the model for a labelled bicubic stand-in (UI testing only).
+DEMO_MODE = os.environ.get("SRM_DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
+WEB_ROOT = PROJECT_ROOT / "web"

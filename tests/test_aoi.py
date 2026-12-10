@@ -25,7 +25,7 @@ class AOITests(RasterTestCase):
         crop, model = write_crop(self.source, self.root/"job", plan, [1,2,3,4],10000)
         with rasterio.open(self.source) as source, rasterio.open(crop) as result:
             np.testing.assert_array_equal(result.read(), source.read()[:,192:320,192:320])
-            self.assertEqual(result.transform, source.transform * Affine.translation(192,192))
+            self.assertEqual(result.transform, source.transform @ Affine.translation(192,192))
             self.assertEqual(result.crs, source.crs)
             self.assertEqual(result.descriptions, BANDS)
         with rasterio.open(model) as src:
@@ -39,7 +39,7 @@ class AOITests(RasterTestCase):
             self.assertEqual(src.shape,(128,128))
             data = np.repeat(np.repeat(src.read(),4,axis=1),4,axis=2)
             profile = src.profile.copy()
-            profile.update(width=512,height=512,transform=src.transform*Affine.scale(0.25))
+            profile.update(width=512,height=512,transform=src.transform@Affine.scale(0.25))
         raw = self.root/"raw.tif"
         with rasterio.open(raw,"w",**profile) as dst:
             dst.write(data)

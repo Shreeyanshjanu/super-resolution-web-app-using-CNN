@@ -2,16 +2,18 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from filelock import FileLock, Timeout
 
 from backend.routes.evaluation import router as evaluation_router
 from backend.routes.health import router as health_router
+from backend.routes.previews import router as previews_router
 from backend.routes.super_resolution import router as sr_router
 from backend.services.job_manager import JobManager
 from backend.services.srm_service import SRMService
 from backend.services.storage import SceneStore
-from backend.settings import DATA_ROOT, MAX_PENDING_JOBS, MAX_UPLOAD_BYTES
+from backend.settings import DATA_ROOT, DEMO_MODE, MAX_PENDING_JOBS, MAX_UPLOAD_BYTES, WEB_ROOT
 
 
 class UploadLimit:
@@ -52,7 +54,11 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Use one API worker per storage directory; another SRM process is running.") from exc
     manager = None
     try:
-        service = SRMService()
+        if DEMO_MODE:
+            from backend.services.demo_service import DemoService
+            service = DemoService()
+        else:
+            service = SRMService()
         manager = JobManager(service, DATA_ROOT / "jobs", MAX_PENDING_JOBS)
         app.state.srm_service = service
         app.state.job_manager = manager
@@ -71,8 +77,21 @@ app.add_middleware(UploadLimit)
 app.include_router(health_router)
 app.include_router(sr_router)
 app.include_router(evaluation_router)
+app.include_router(previews_router)
 
 
-@app.get("/")
-def root():
+@app.get("/api")
+def api_root():
     return {"name": "Satellite SRM API", "status": "running", "docs": "/docs"}
+
+
+if WEB_ROOT.is_dir():
+    app.mount("/static", StaticFiles(directory=WEB_ROOT), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def web_app():
+        return FileResponse(WEB_ROOT / "index.html")
+else:
+    @app.get("/")
+    def root():
+        return {"name": "Satellite SRM API", "status": "running", "docs": "/docs"}

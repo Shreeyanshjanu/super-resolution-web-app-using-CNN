@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Satellite SRM · Sentinel-2 super-resolution</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22%3E%3Crect x=%229%22 y=%229%22 width=%226%22 height=%226%22 fill=%22%23f2a33a%22/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M4 4l5 5M15 15l5 5M3 10l4-4M17 21l4-4"/></svg>
+      <span>Satellite SRM</span>
+      <span class="brand-sub">Sentinel-2 · LDSR-S2 · 4×</span>
+    </div>
+    <div class="topbar-right">
+      <div id="status-chip" class="chip chip-muted"><span class="dot"></span><span id="status-text">Connecting…</span></div>
+      <button id="theme-toggle" class="icon-btn" aria-label="Toggle light/dark theme" title="Toggle theme">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <nav class="steps" aria-label="Workflow">
+        <button class="step active" data-step="upload"><span class="step-num">1</span><span>Upload scene</span></button>
+        <button class="step" data-step="select" disabled><span class="step-num">2</span><span>Select area</span></button>
+        <button class="step" data-step="run" disabled><span class="step-num">3</span><span>Process</span></button>
+        <button class="step" data-step="results" disabled><span class="step-num">4</span><span>Results</span></button>
+      </nav>
+
+      <section class="panel side-panel">
+        <div class="panel-head">
+          <h3>Saved jobs</h3>
+          <button id="refresh-jobs" class="icon-btn small" title="Refresh" aria-label="Refresh jobs">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+        </div>
+        <ul id="job-list" class="job-list"><li class="empty">No jobs yet.</li></ul>
+      </section>
+
+      <section class="panel side-panel model-panel" id="model-panel">
+        <h3>Model</h3>
+        <dl class="kv" id="model-info"><dt>Status</dt><dd>—</dd></dl>
+      </section>
+    </aside>
+
+    <main class="main">
+      <div id="toast-area" class="toast-area" aria-live="polite"></div>
+
+      <!-- STEP 1: UPLOAD -->
+      <section class="view active" id="view-upload">
+        <div class="view-head">
+          <h1>Upload a Sentinel-2 scene</h1>
+          <p class="muted">A 4-band GeoTIFF (B04 red, B03 green, B02 blue, B08 NIR) at 10 m. Only the area you select is processed.</p>
+        </div>
+        <div class="grid-2">
+          <div class="panel">
+            <label id="dropzone" class="dropzone" for="file-input">
+              <input type="file" id="file-input" accept=".tif,.tiff" hidden>
+              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+              <strong id="drop-title">Drop a .tif here or click to browse</strong>
+              <span class="muted small" id="drop-sub">Up to 256 MB</span>
+            </label>
+            <div class="form-row">
+              <label class="field"><span>Band order</span>
+                <select id="band-order">
+                  <option value="auto">Auto-detect from band names</option>
+                  <option value="rgbn">RGBN (B04, B03, B02, B08)</option>
+                  <option value="bgrn">BGRN (B02, B03, B04, B08)</option>
+                </select>
+              </label>
+              <label class="field"><span>Value scale</span>
+                <select id="value-scale">
+                  <option value="10000">Reflectance × 10,000</option>
+                  <option value="1">Reflectance 0–1</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint">Unlabelled bands? Choose RGBN or BGRN. The SEN2NAIP demo <code>lr.tif</code> is RGBN.</p>
+            <button id="upload-btn" class="btn btn-primary btn-block" disabled>Upload and inspect</button>
+          </div>
+          <div class="panel" id="scene-card">
+            <div class="empty-state">
+              <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg>
+              <p>Scene details appear here after upload.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: SELECT -->
+      <section class="view" id="view-select">
+        <div class="view-head">
+          <h1>Select the area to enhance</h1>
+          <p class="muted">Each 128×128 px block is one model patch. Smaller areas run faster.</p>
+        </div>
+        <div class="grid-select">
+          <div class="panel canvas-panel">
+            <div class="tabs" role="tablist">
+              <button class="tab active" data-mode="center">Center 128×128</button>
+              <button class="tab" data-mode="draw">Draw rectangle</button>
+              <button class="tab" data-mode="pixel">Pixel coordinates</button>
+            </div>
+            <div id="draw-hint" class="hint"></div>
+            <div id="image-stage" class="image-stage">
+              <img id="scene-preview" alt="Scene preview">
+              <div id="sel-box" class="sel-box" hidden></div>
+            </div>
+            <div id="map-stage" class="map-stage" hidden></div>
+            <div id="pixel-form" class="form-row four" hidden>
+              <label class="field"><span>x</span><input type="number" id="px-x" min="0" value="0"></label>
+              <label class="field"><span>y</span><input type="number" id="px-y" min="0" value="0"></label>
+              <label class="field"><span>width</span><input type="number" id="px-w" min="1" value="128"></label>
+              <label class="field"><span>height</span><input type="number" id="px-h" min="1" value="128"></label>
+            </div>
+          </div>
+          <div class="panel plan-panel">
+            <h3>Processing plan</h3>
+            <div id="plan-body" class="plan-body"><p class="muted">Calculating…</p></div>
+            <h3 class="mt">Quality</h3>
+            <div class="segmented" id="quality">
+              <button data-steps="20">Quick<small>20 steps</small></button>
+              <button data-steps="50">Balanced<small>50 steps</small></button>
+              <button data-steps="100" class="active">Detailed<small>100 steps</small></button>
+            </div>
+            <p class="hint" id="quality-hint"></p>
+            <button id="run-btn" class="btn btn-primary btn-block" disabled>Run super-resolution</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 3: RUN -->
+      <section class="view" id="view-run">
+        <div class="view-head">
+          <h1>Processing</h1>
+          <p class="muted" id="run-sub">The model runs on your CPU. You can leave this page; the job keeps running.</p>
+        </div>
+        <div class="panel run-panel">
+          <div class="run-top">
+            <div>
+              <div class="run-status" id="run-status">Queued</div>
+              <div class="muted small" id="run-message">Waiting…</div>
+            </div>
+            <div class="run-timer mono" id="run-timer">00:00</div>
+          </div>
+          <div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+          <div class="run-stats">
+            <div><span class="muted small">Patches</span><strong class="mono" id="run-patches">0 / 0</strong></div>
+            <div><span class="muted small">Sampling steps</span><strong class="mono" id="run-steps">—</strong></div>
+            <div><span class="muted small">Output size</span><strong class="mono" id="run-size">—</strong></div>
+            <div><span class="muted small">Job ID</span><strong class="mono" id="run-id">—</strong></div>
+          </div>
+          <div id="run-error" class="alert alert-error" hidden></div>
+        </div>
+      </section>
+
+      <!-- STEP 4: RESULTS -->
+      <section class="view" id="view-results">
+        <div class="view-head row">
+          <div>
+            <h1>Results</h1>
+            <p class="muted" id="result-sub">Drag the handle to compare.</p>
+          </div>
+          <div class="actions">
+            <a class="btn" id="dl-crop" download>Original crop (.tif)</a>
+            <a class="btn" id="dl-report" download>Report (.txt)</a>
+            <a class="btn btn-primary" id="dl-sr" download>4× SR GeoTIFF</a>
+          </div>
+        </div>
+        <div class="grid-results">
+          <div class="panel">
+            <div class="compare-head">
+              <div class="segmented small" id="compare-mode">
+                <button data-cmp="crop" class="active">vs. input pixels</button>
+                <button data-cmp="bicubic">vs. bicubic</button>
+              </div>
+              <label class="zoom-ctl muted small">Zoom <input type="range" id="zoom" min="1" max="4" step="1" value="1"></label>
+            </div>
+            <div class="compare-wrap" id="compare-wrap">
+              <div class="compare" id="compare">
+                <img id="img-after" alt="Super-resolved output">
+                <div class="compare-before" id="compare-before"><img id="img-before" alt="Input"></div>
+                <div class="compare-handle" id="compare-handle"><span></span></div>
+                <span class="tag tag-left" id="tag-left">Input (10 m)</span>
+                <span class="tag tag-right">LDSR-S2 (2.5 m grid)</span>
+              </div>
+            </div>
+            <p class="hint">Both sides share one contrast stretch. Added detail is a learned estimate, not a native 2.5 m observation.</p>
+          </div>
+          <div class="panel">
+            <h3>Summary</h3>
+            <dl class="kv" id="result-kv"></dl>
+          </div>
+        </div>
+
+        <div class="panel mt">
+          <div class="tabs" id="eval-tabs">
+            <button class="tab active" data-tab="bands">Band statistics</button>
+            <button class="tab" data-tab="spatial">Spatial detail</button>
+            <button class="tab" data-tab="spectral">Spectral histograms</button>
+            <button class="tab" data-tab="model">Model &amp; data</button>
+            <button class="tab" data-tab="limits">Limitations</button>
+          </div>
+          <div id="eval-body" class="eval-body"><p class="muted">Loading evaluation…</p></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
