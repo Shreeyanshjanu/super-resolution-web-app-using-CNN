@@ -36,11 +36,11 @@ def create_preview(source: Path, destination: Path, indexes, max_size=768):
         bounds_wgs84 = None
         if src.crs:
             # Warp the small preview to Leaflet's Web Mercator grid.
-            source_transform = src.transform * Affine.scale(src.width / width, src.height / height)
+            source_transform = src.transform @ Affine.scale(src.width / width, src.height / height)
             transform, w, h = calculate_default_transform(src.crs, "EPSG:3857", width, height, *src.bounds)
             ratio = min(1, max_size / max(w, h))
             out_w, out_h = max(1, round(w * ratio)), max(1, round(h * ratio))
-            transform = transform * Affine.scale(w / out_w, h / out_h)
+            transform = transform @ Affine.scale(w / out_w, h / out_h)
             warped = np.full((3, out_h, out_w), np.nan, dtype=np.float32)
             reproject(data.filled(np.nan), warped, src_transform=source_transform, src_crs=src.crs,
                       dst_transform=transform, dst_crs="EPSG:3857", src_nodata=np.nan,
@@ -57,3 +57,26 @@ def png_bytes(image):
     stream = BytesIO()
     image.save(stream, format="PNG")
     return stream.getvalue()
+
+
+def comparison_pngs(crop_path: Path, sr_path: Path | None, max_size: int = 1024) -> dict:
+    """RGB previews of a job's crop and SR product with one shared contrast stretch.
+
+    A shared stretch avoids presenting different contrast as improved detail.
+    The crop is upsampled with nearest neighbour to the SR size so both images
+    align pixel-for-pixel in the before/after viewer.
+    """
+    with rasterio.open(crop_path) as crop:
+        target_w, target_h = crop.width * 4, crop.height * 4
+        ratio = min(1, max_size / max(target_w, target_h))
+        out_w, out_h = max(1, round(target_w * ratio)), max(1, round(target_h * ratio))
+        crop_rgb = crop.read([1, 2, 3], out_shape=(3, out_h, out_w), masked=True, resampling=Resampling.nearest)
+        bicubic_rgb = crop.read([1, 2, 3], out_shape=(3, out_h, out_w), masked=True, resampling=Resampling.cubic)
+    images = {}
+    images["crop"], limits = rgb_image(crop_rgb)
+    images["bicubic"], _ = rgb_image(bicubic_rgb, limits)
+    if sr_path is not None:
+        with rasterio.open(sr_path) as sr:
+            sr_rgb = sr.read([1, 2, 3], out_shape=(3, out_h, out_w), masked=True, resampling=Resampling.bilinear)
+        images["sr"], _ = rgb_image(sr_rgb, limits)
+    return {name: png_bytes(image) for name, image in images.items()}

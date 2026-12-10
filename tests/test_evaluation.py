@@ -39,7 +39,7 @@ class StubService:
             data = np.repeat(np.repeat(src.read(), 4, axis=1), 4, axis=2)
             profile = src.profile.copy()
             profile.update(width=src.width * 4, height=src.height * 4,
-                           transform=src.transform * Affine.scale(0.25))
+                           transform=src.transform @ Affine.scale(0.25))
         raw = job_directory / "raw.tif"
         with rasterio.open(raw, "w", **profile) as dst:
             dst.write(data)

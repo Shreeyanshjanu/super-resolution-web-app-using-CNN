@@ -187,7 +187,7 @@ def finish_output(raw_output: Path, crop_path: Path, output_path: Path) -> Path:
         valid = np.repeat(np.repeat(crop.dataset_mask() > 0, FACTOR, axis=0), FACTOR, axis=1)
         output[:, ~valid] = 0
         profile = dict(driver="GTiff", width=width, height=height, count=4, dtype=sr.dtypes[0],
-                       crs=crop.crs, transform=crop.transform * Affine.scale(1 / FACTOR), compress="deflate")
+                       crs=crop.crs, transform=crop.transform @ Affine.scale(1 / FACTOR), compress="deflate")
     with rasterio.open(output_path, "w", **profile) as dst:
         dst.write(output)
         dst.write_mask(valid.astype(np.uint8) * 255)

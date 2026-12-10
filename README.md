@@ -1,34 +1,58 @@
 # Satellite SRM
 
-A FastAPI + Streamlit application for **selected-area** super-resolution of Sentinel-2 L2A RGB/NIR imagery with the pretrained ESA LDSR-S2 model.
+Selected-area 4× super-resolution of Sentinel-2 L2A RGB + NIR imagery with the pretrained ESA **LDSR-S2** latent-diffusion model. A FastAPI backend runs the model on CPU (or GPU if available) and serves a built-in web interface.
 
-Upload TIFF → inspect metadata and preview → select a center crop, pixel rectangle, or map rectangle → preview the patch budget → crop on the original grid → process only that crop → download the original AOI and 4× SR GeoTIFF.
+Upload a GeoTIFF → pick an area (center, drawn rectangle on a map or image, or pixel coordinates) → preview the patch budget → run → compare input vs. output with a before/after slider → download the 2.5 m-grid GeoTIFF and an evaluation report.
 
-## Setup on Windows
+## Quick start (Windows)
 
-Tested with Python 3.13.1. Run these commands from the project root:
+Double-click **`start.bat`** in the project folder. On first run it:
+
+1. creates `.venv` (Python 3.13 recommended),
+2. installs dependencies,
+3. downloads and verifies the 1.13 GB checkpoint,
+4. runs `scripts/doctor.py` to check the setup,
+5. starts the server and opens <http://127.0.0.1:8000>.
+
+Later runs skip the setup steps. Close the window to stop the server.
+
+To try the interface without the model (bicubic stand-in, clearly labelled as demo):
+
+~~~bat
+start.bat demo
+~~~
+
+macOS/Linux: `./start.sh` or `./start.sh demo`.
+
+### Manual setup
 
 ~~~powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m scripts.download_model
-~~~
-
-The checkpoint is approximately 1.13 GB. The download command verifies an existing file instead of downloading it again. The tracked model configuration comes from opensr-model 1.1.1; see [configs/README.md](configs/README.md).
-
-In one terminal:
-
-~~~powershell
+.\.venv\Scripts\python.exe -m scripts.doctor
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --workers 1
 ~~~
 
-In a second terminal:
+Open <http://127.0.0.1:8000>. API docs: <http://127.0.0.1:8000/docs>. Only one terminal is needed now; the web UI is served by FastAPI.
 
-~~~powershell
-.\.venv\Scripts\python.exe -m streamlit run frontend/app.py
-~~~
+The previous Streamlit interface still works if you prefer it: run the backend as above, then `python -m streamlit run frontend/app.py` in a second terminal and open <http://localhost:8501>.
 
-Open http://localhost:8501. API documentation: http://127.0.0.1:8000/docs. Wait for backend model loading to complete before using the frontend. Use one worker: each model instance consumes substantial memory, and a storage lock prevents conflicting workers. The lock is released by the OS if the process exits.
+## Troubleshooting
+
+Run `python -m scripts.doctor` first. It checks the Python version, packages, checkpoint, storage lock and port and prints the fix for each problem.
+
+| Symptom | Cause and fix |
+|---|---|
+| `Checkpoint not found` at startup | The 1.13 GB `.ckpt` is not in Git. Run `python -m scripts.download_model`. |
+| `Use one API worker per storage directory` | Another backend is still running (check other terminals/Task Manager for `python.exe`). Close it, or set `SRM_DATA_ROOT` to another folder. |
+| `[Errno 10048]` / address already in use | Port 8000 is taken. Close the old server or use `--port 8001`. |
+| `ModuleNotFoundError` | Packages were installed into a different Python. Use `.\.venv\Scripts\python.exe` for every command, or run `start.bat`. |
+| pip fails building `rasterio`/`torch` | Your Python is too new or too old for the pinned wheels. Install Python 3.13, delete `.venv`, run `start.bat` again. |
+| `This TIFF does not contain Sentinel-2 band descriptions` | Choose RGBN or BGRN in Band order (the SEN2NAIP `lr.tif` is RGBN). |
+| `Expected surface reflectance in [0, 10000]` | Choose the 0–1 value scale, or remove the L2A offset/NoData before uploading. |
+| Map is blank on the select step | The map tiles and fonts load from the internet. Offline, use Center or Pixel coordinates; processing still works. |
+| Job takes very long | 100 steps ≈ 20+ min per patch on a laptop CPU. Use Quick (20) for previews; see timings below. |
 
 ## Input requirements
 
@@ -98,6 +122,8 @@ Reports and products are written under `outputs/benchmarks/`. The demo is 121×1
 4. `POST /api/super-resolve`: `{"scene_id":"...","aoi":{"mode":"center"},"sampling_steps":100}` → HTTP 202 and persistent job ID. Allowed sampling counts: 20, 50, 100; omitted defaults to 100.
 5. `GET /api/jobs/{job_id}`: queue state, completed patches, plan and actual timing.
 6. `GET /api/jobs/{job_id}/download`: SR TIFF; use `?product=crop` for the original selected area.
+7. `GET /api/jobs/{job_id}/preview?product=sr|crop|bicubic`: display PNGs on the SR grid with one shared contrast stretch (used by the web UI's before/after slider).
+8. `GET /api/jobs/{job_id}/evaluation` and `/evaluation/report`: band statistics, spatial detail, histograms and a text report.
 
 Other AOIs:
 
@@ -117,7 +143,7 @@ SQLite job records and per-scene metadata live under `outputs/app/`. A single ex
 
 Completed jobs remain downloadable after restart. Queued jobs resume; interrupted preparation/inference is marked failed with a resubmission message. Shutdown finishes the current job and leaves pending jobs queued.
 
-Use Saved jobs in the sidebar to reopen or delete completed/failed jobs. Delete a source through Source details after removing its jobs. Equivalent endpoints: `GET /api/jobs`, `DELETE /api/jobs/{id}`, `DELETE /api/scenes/{id}`. Downloads remain until explicitly deleted; there is no automatic expiry. Failed uploads are cleaned immediately.
+Use Saved jobs in the sidebar to reopen or delete completed/failed jobs. Equivalent endpoints: `GET /api/jobs`, `DELETE /api/jobs/{id}`, `DELETE /api/scenes/{id}`. Downloads remain until explicitly deleted; there is no automatic expiry. Failed uploads are cleaned immediately.
 
 This is a local single-user application. Keep it bound to localhost unless authentication and per-user access controls are added.
 
@@ -132,6 +158,7 @@ This is a local single-user application. Keep it bound to localhost unless authe
 | SRM_MAX_PATCHES | 4 |
 | SRM_MAX_PENDING_JOBS | 8 |
 | SRM_MAX_UPLOAD_MB | 256 |
+| SRM_DEMO_MODE | 0 (set 1 for a labelled bicubic stand-in; no checkpoint needed) |
 
 The Streamlit upload limit is also set to 256 MB in `.streamlit/config.toml`; change both if needed. API body limits apply before multipart parsing and again while saving the actual file.
 
@@ -154,75 +181,22 @@ The default was increased from 20 to 100 to prioritize reconstruction over CPU r
 
 LDSR-S2 sampling is stochastic. The current app does not fix random seeds, so repeated jobs need not be pixel-identical even with the same inputs and settings. The benchmark CLI accepts `--seed` (default 42) for controlled comparisons.
 
-```
-satellite-srm
-├─ .streamlit
-│  └─ config.toml
-├─ backend
-│  ├─ main.py
-│  ├─ routes
-│  │  ├─ health.py
-│  │  ├─ super_resolution.py
-│  │  └─ __init__.py
-│  ├─ services
-│  │  ├─ job_manager.py
-│  │  ├─ srm_service.py
-│  │  ├─ storage.py
-│  │  └─ __init__.py
-│  ├─ settings.py
-│  └─ __init__.py
-├─ configs
-│  ├─ ldsrs2.yaml
-│  └─ README.md
-├─ evaluation
-│  ├─ check_spatial_detail.py
-│  ├─ evaluate.py
-│  ├─ inspect_results.py
-│  ├─ metrics.py
-│  └─ visualize_results.py
-├─ frontend
-│  ├─ api_client.py
-│  ├─ app.py
-│  ├─ components
-│  │  ├─ comparison.py
-│  │  ├─ map_view.py
-│  │  ├─ results.py
-│  │  └─ __init__.py
-│  └─ __init__.py
-├─ inference
-│  ├─ aoi.py
-│  ├─ geospatial.py
-│  ├─ model.py
-│  ├─ predict.py
-│  ├─ preview.py
-│  ├─ test_esa_model.py
-│  ├─ test_pipeline.py
-│  ├─ test_real_image.py
-│  └─ __init__.py
-├─ models
-├─ notebooks
-├─ preprocessing
-│  └─ inspect_sen2naip.py
-├─ README.md
-├─ requirements-browser.txt
-├─ requirements-dev.txt
-├─ requirements-lock.txt
-├─ requirements.txt
-├─ scripts
-│  ├─ benchmark_aoi.py
-│  ├─ compare_quality.py
-│  ├─ download_model.py
-│  └─ prepare_test_images.py
-├─ tests
-│  ├─ browser_server.py
-│  ├─ browser_smoke.py
-│  ├─ helpers.py
-│  ├─ test_aoi.py
-│  ├─ test_api.py
-│  ├─ test_frontend.py
-│  ├─ test_pipeline_contract.py
-│  ├─ test_quality.py
-│  └─ __init__.py
-└─ training
+## Project layout
 
-```
+~~~text
+satellite-srm/
+├─ start.bat / start.sh       one-click launcher (setup + doctor + server)
+├─ web/                       built-in web UI (index.html, styles.css, app.js)
+├─ backend/
+│  ├─ main.py                 FastAPI app, upload limits, serves web/
+│  ├─ settings.py             environment configuration
+│  ├─ routes/                 health, super_resolution, previews, evaluation
+│  └─ services/               srm_service (LDSR-S2), demo_service, job_manager, storage, evaluation_service
+├─ inference/                 AOI planning/cropping, model loading, geospatial SR, previews
+├─ configs/ldsrs2.yaml        upstream model configuration (opensr-model 1.1.1)
+├─ frontend/                  legacy Streamlit UI (optional)
+├─ evaluation/                offline evaluation scripts
+├─ scripts/                   doctor, download_model, benchmark_aoi, compare_quality, prepare_test_images
+├─ tests/                     unit + API tests (python -m unittest discover -s tests)
+└─ docs/presentations/        project slide decks and their generator scripts
+~~~
