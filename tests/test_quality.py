@@ -6,7 +6,7 @@ import numpy as np
 import rasterio
 
 from backend.services.srm_service import SRMService
-from frontend.components.results import detail_images
+from inference.preview import detail_images
 from inference.aoi import AOI, plan_crop, write_crop
 from tests.helpers import RasterTestCase
 from tests.test_api import StubService
