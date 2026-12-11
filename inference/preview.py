@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
+import rasterio.windows
 from affine import Affine
 from PIL import Image
 from rasterio.enums import Resampling
@@ -80,3 +81,26 @@ def comparison_pngs(crop_path: Path, sr_path: Path | None, max_size: int = 1024)
             sr_rgb = sr.read([1, 2, 3], out_shape=(3, out_h, out_w), masked=True, resampling=Resampling.bilinear)
         images["sr"], _ = rgb_image(sr_rgb, limits)
     return {name: png_bytes(image) for name, image in images.items()}
+
+
+def read_rgb(data: bytes):
+    with rasterio.MemoryFile(data) as mem, mem.open() as src:
+        ratio = min(1, 1024 / max(src.width, src.height))
+        return src.read([1, 2, 3], out_shape=(3, max(1, round(src.height * ratio)), max(1, round(src.width * ratio))),
+                        masked=True, resampling=Resampling.bilinear)
+
+
+def detail_images(crop_bytes, sr_bytes, x, y, width, height):
+    """Show the same native SR pixels beside an explicitly bicubic LR baseline."""
+    _, limits = rgb_image(read_rgb(crop_bytes))
+    with rasterio.MemoryFile(crop_bytes) as mem, mem.open() as src:
+        if x < 0 or y < 0 or width < 1 or height < 1 or x + width > src.width or y + height > src.height:
+            raise ValueError("Detail window is outside the crop.")
+        baseline = src.read([1, 2, 3], window=rasterio.windows.Window(x, y, width, height),
+                            out_shape=(3, height * 4, width * 4), masked=True,
+                            resampling=Resampling.cubic)
+    with rasterio.MemoryFile(sr_bytes) as mem, mem.open() as src:
+        detail = src.read([1, 2, 3], window=rasterio.windows.Window(x * 4, y * 4, width * 4, height * 4), masked=True)
+    images = [rgb_image(data, limits)[0] for data in (baseline, detail)]
+    # Integer magnification preserves the displayed pixels without smoothing.
+    return tuple(image.resize((image.width * 2, image.height * 2), Image.Resampling.NEAREST) for image in images)

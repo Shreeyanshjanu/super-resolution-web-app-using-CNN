@@ -36,7 +36,6 @@ python -m venv .venv
 
 Open <http://127.0.0.1:8000>. API docs: <http://127.0.0.1:8000/docs>. Only one terminal is needed now; the web UI is served by FastAPI.
 
-The previous Streamlit interface still works if you prefer it: run the backend as above, then `python -m streamlit run frontend/app.py` in a second terminal and open <http://localhost:8501>.
 
 ## Troubleshooting
 
@@ -160,7 +159,7 @@ This is a local single-user application. Keep it bound to localhost unless authe
 | SRM_MAX_UPLOAD_MB | 256 |
 | SRM_DEMO_MODE | 0 (set 1 for a labelled bicubic stand-in; no checkpoint needed) |
 
-The Streamlit upload limit is also set to 256 MB in `.streamlit/config.toml`; change both if needed. API body limits apply before multipart parsing and again while saving the actual file.
+API body limits apply before multipart parsing and again while saving the actual file.
 
 ## Validation and scientific limits
 
@@ -171,15 +170,34 @@ The Streamlit upload limit is also set to 256 MB in `.streamlit/config.toml`; ch
 
 Fast tests use a deterministic inference double to check input validation, patch budgets, metadata, padding, band order, queue limits, persistence and downloads. They do not establish model quality. The benchmark runs the actual pretrained model.
 
-Automated tests include Streamlit state regressions, per-job sampling settings, native pixel detail inspection, and agreement with the installed OpenSR patch planner. A real-model API run also verified a WGS84 AOI, patch progress, padding removal, original extent/CRS and a 2.5 m output grid.
+Automated tests include web UI routes, per-job sampling settings, native pixel detail inspection, and agreement with the installed OpenSR patch planner. A real-model API run also verified a WGS84 AOI, patch progress, padding removal, original extent/CRS and a 2.5 m output grid.
 
-Optional browser test (requires installed Microsoft Edge): install `requirements-browser.txt`, run `python -m uvicorn tests.browser_server:app --port 18000`, then run Streamlit on port 18501 with `SRM_API_URL=http://127.0.0.1:18000`. Run `python -m tests.browser_smoke` in a third terminal. This test server is explicitly a fast interpolation double; it checks drawing, previews, job UI and downloads, not model inference. Screenshots and downloads go to `outputs/browser-test/`.
 
 A denser 2.5 m output grid is a learned estimate, not a native 2.5 m observation. Existing saved demo evaluation scored slightly below bicubic (PSNR 18.120 vs 18.346 dB; SSIM 0.37530 vs 0.39278) under the original histogram-matched cross-sensor evaluation. Do not infer quality improvement from sharper previews. Validate more registered reference tiles and report uncertainty before making scientific claims.
 
 The default was increased from 20 to 100 to prioritize reconstruction over CPU runtime. The pretrained weights and model architecture are unchanged. Lower-step modes remain available for previews.
 
 LDSR-S2 sampling is stochastic. The current app does not fix random seeds, so repeated jobs need not be pixel-identical even with the same inputs and settings. The benchmark CLI accepts `--seed` (default 42) for controlled comparisons.
+
+## Fine-tuning
+
+`training/` fine-tunes the LDSR-S2 denoising UNet on real Sentinel-2/NAIP pairs (SEN2NAIP cross-sensor, 2,851 pairs). It needs a GPU, for example a free Kaggle T4.
+
+~~~bash
+python -m training.prepare_dataset --raw /kaggle/temp/raw --out /kaggle/temp/sen2naip
+python -m training.finetune --data /kaggle/temp/sen2naip --out /kaggle/working/finetune
+python -m training.evaluate --data /kaggle/temp/sen2naip --finetuned /kaggle/working/finetune/ldsrs2_finetuned.ckpt --out /kaggle/working/eval
+~~~
+
+Dataset corrections made by `prepare_dataset`:
+
+- NAIP HR values are camera digital numbers (0–255), not reflectance. Each HR band is histogram matched to its Sentinel-2 band, so targets keep NAIP detail with Sentinel-2 radiometry.
+- Pairs with no-data, cloud/haze, saturated HR, land-cover change between the two dates (low LR/HR correlation), or misregistration (sub-pixel phase correlation) are rejected. The reason for each pair is in `manifest.csv`; counts are in `summary.json`.
+- Splits are fixed per location (train 85%, val 5%, test 10%), so no test location is seen in training.
+
+Only the UNet is trained (the autoencoder stays frozen), with the usual noise-prediction loss, mixed precision, EMA weights and validation every 500 steps. The best EMA checkpoint is saved only if it beats the pretrained validation loss. `evaluate` compares bicubic, pretrained and fine-tuned on the test split (PSNR, SSIM, LPIPS) with the same sampling seed and saves side-by-side PNGs.
+
+To use a fine-tuned model, copy `ldsrs2_finetuned.ckpt` into the project root; the app loads it automatically (or set `SRM_CHECKPOINT`). Delete the file to go back to the original model.
 
 ## Project layout
 
@@ -194,8 +212,7 @@ satellite-srm/
 │  └─ services/               srm_service (LDSR-S2), demo_service, job_manager, storage, evaluation_service
 ├─ inference/                 AOI planning/cropping, model loading, geospatial SR, previews
 ├─ configs/ldsrs2.yaml        upstream model configuration (opensr-model 1.1.1)
-├─ frontend/                  legacy Streamlit UI (optional)
-├─ evaluation/                offline evaluation scripts
+├─ training/                  SEN2NAIP cleaning, fine-tuning and evaluation (Kaggle/Colab GPU)
 ├─ scripts/                   doctor, download_model, benchmark_aoi, compare_quality, prepare_test_images
 ├─ tests/                     unit + API tests (python -m unittest discover -s tests)
 └─ docs/presentations/        project slide decks and their generator scripts

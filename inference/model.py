@@ -6,6 +6,15 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = PROJECT_ROOT / "configs" / "ldsrs2.yaml"
 CHECKPOINT_NAME = "opensr-ldsrs2_v1_0_0.ckpt"
+FINETUNED_NAME = "ldsrs2_finetuned.ckpt"
+
+
+def checkpoint_path() -> Path:
+    """SRM_CHECKPOINT, else a fine-tuned checkpoint in the project root, else the pretrained one."""
+    if os.environ.get("SRM_CHECKPOINT"):
+        return Path(os.environ["SRM_CHECKPOINT"]).resolve()
+    finetuned = PROJECT_ROOT / FINETUNED_NAME
+    return finetuned if finetuned.is_file() else PROJECT_ROOT / CHECKPOINT_NAME
 
 
 def get_device() -> str:
@@ -45,12 +54,12 @@ def load_model(
         torch.set_num_threads(threads)
     if not 1 <= sampling_steps <= 1000:
         raise ValueError("sampling_steps must be in [1, 1000].")
-    checkpoint = Path(os.environ.get("SRM_CHECKPOINT", str(PROJECT_ROOT / CHECKPOINT_NAME))).resolve()
+    checkpoint = checkpoint_path()
     if not checkpoint.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint}. Run python -m scripts.download_model first.")
     config = OmegaConf.load(CONFIG_PATH)
     config.denoiser_settings.sampling_steps = sampling_steps
-    print(f"Loading ESA LDSR-S2 on {device}...", flush=True)
+    print(f"Loading ESA LDSR-S2 on {device} from {checkpoint.name}...", flush=True)
     model = SRLatentDiffusion(config, device=device)
     model.load_pretrained(str(checkpoint))
 

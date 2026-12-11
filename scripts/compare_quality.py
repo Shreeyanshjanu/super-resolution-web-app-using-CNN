@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from frontend.components.results import read_rgb
+from inference.preview import read_rgb
 from inference.preview import rgb_image
 
 

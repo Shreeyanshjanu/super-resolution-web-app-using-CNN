@@ -43,4 +43,10 @@ temp/
 
 # OS
 .DS_Store
-Thumbs.db*.download
+Thumbs.db
+*.download
+
+# Fine-tuning
+/finetune/
+/eval/
+
