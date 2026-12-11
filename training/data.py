@@ -198,3 +198,43 @@ class PairDataset:
                 lr, hr = lr[:, :, ::-1], hr[:, :, ::-1]
         return (torch.from_numpy(np.ascontiguousarray(lr, dtype=np.float32)),
                 torch.from_numpy(np.ascontiguousarray(hr, dtype=np.float32)))
+
+
+class LatentDataset:
+    """Random aligned latent crops from :mod:`training.encode_latents` output.
+
+    Returns ``(z, c)``: a fresh sample from the HR posterior and from the LR-condition posterior,
+    both ``4 x crop x crop``. Flips only (rotating latents is not equivalent to rotating images).
+    """
+
+    def __init__(self, split_dir: Path, crop: int = 112, augment: bool = True):
+        self.files = sorted(Path(split_dir).glob("*.npz"))
+        if not self.files:
+            raise FileNotFoundError(f"No latent .npz files in {split_dir}")
+        self.crop, self.augment = crop, augment
+        self.data = []
+        for f in self.files:
+            z = np.load(f)
+            self.data.append(np.stack([z["hr_mean"], z["hr_logvar"], z["c_mean"], z["c_logvar"]]))
+
+    def __len__(self):
+        return len(self.files)
+
+    def __getitem__(self, i):
+        import torch
+
+        x = self.data[i]
+        rng = np.random if self.augment else np.random.RandomState(i)
+        size = x.shape[-1]
+        c = min(self.crop, size)
+        y0, x0 = rng.randint(0, size - c + 1, size=2)
+        x = x[..., y0:y0 + c, x0:x0 + c].astype(np.float32)
+        if self.augment and rng.rand() < 0.5:
+            x = x[..., ::-1]
+        if self.augment and rng.rand() < 0.5:
+            x = x[..., ::-1, :]
+        x = torch.from_numpy(np.ascontiguousarray(x))
+        eps = torch.from_numpy(rng.standard_normal(x[0::2].shape).astype(np.float32))
+        mean, logvar = x[0::2], x[1::2].clamp(-30, 20)
+        sample = mean + torch.exp(0.5 * logvar) * eps
+        return sample[0], sample[1]

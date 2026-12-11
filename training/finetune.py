@@ -18,7 +18,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-from training.data import PairDataset
+from training.data import LatentDataset, PairDataset
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,16 +52,20 @@ def diffusion_loss(ldm, z, c, t=None, noise=None):
     return F.mse_loss(ldm.apply_model(x_t, t, c).float(), noise.float())
 
 
+def latent_mode(loader) -> bool:
+    return isinstance(loader.dataset, LatentDataset)
+
+
 @torch.no_grad()
 def validate(ldm, loader, device, amp):
     """Deterministic loss: fixed timesteps and noise per sample, so runs are comparable."""
     ldm.model.eval()
     g = torch.Generator(device=device).manual_seed(0)
     total, n = 0.0, 0
-    for lr, hr in loader:
-        lr, hr = lr.to(device), hr.to(device)
+    for a_, b_ in loader:
+        a_, b_ = a_.to(device), b_.to(device)
         with torch.autocast("cuda", dtype=torch.float16, enabled=amp):
-            z, c = encode_batch(ldm, lr, hr)
+            z, c = (a_, b_) if a_.shape[1] == 4 and a_.shape[-1] == b_.shape[-1] and latent_mode(loader) else encode_batch(ldm, a_, b_)
             for t_val in (50, 200, 400, 600, 800, 950):
                 t = torch.full((z.shape[0],), t_val, device=device, dtype=torch.long)
                 noise = torch.randn(z.shape, generator=g, device=device, dtype=z.dtype)
@@ -74,8 +78,9 @@ def validate(ldm, loader, device, amp):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--data", required=True, type=Path, help="prepared dir with train/ and val/")
+    p.add_argument("--data", type=Path, help="prepared dir with train/ and val/ (pixel mode)")
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--latents", type=Path, help="output of training.encode_latents (much faster)")
     p.add_argument("--checkpoint", default=str(PROJECT_ROOT / "opensr-ldsrs2_v1_0_0.ckpt"))
     p.add_argument("--steps", type=int, default=4000)
     p.add_argument("--batch", type=int, default=4)
@@ -90,6 +95,7 @@ def main(argv=None):
     p.add_argument("--no-amp", action="store_true", help="train the UNet in fp32")
     a = p.parse_args(argv)
     assert a.crop % 8 == 0, "--crop must be a multiple of 8"
+    assert a.latents or a.data, "give --latents or --data"
 
     torch.manual_seed(a.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -102,8 +108,12 @@ def main(argv=None):
     ldm.model.requires_grad_(True).train()
     ema = copy.deepcopy(ldm.model).requires_grad_(False).eval()
 
-    train = PairDataset(a.data / "train", crop=a.crop, augment=True)
-    val = PairDataset(a.data / "val", crop=a.crop, augment=False)
+    if a.latents:
+        train = LatentDataset(a.latents / "train", crop=a.crop, augment=True)
+        val = LatentDataset(a.latents / "val", crop=a.crop, augment=False)
+    else:
+        train = PairDataset(a.data / "train", crop=a.crop, augment=True)
+        val = PairDataset(a.data / "val", crop=a.crop, augment=False)
     dl = torch.utils.data.DataLoader(train, a.batch, shuffle=True, drop_last=True,
                                      num_workers=a.workers, pin_memory=amp, persistent_workers=a.workers > 0)
     vl = torch.utils.data.DataLoader(val, a.batch, shuffle=False, num_workers=a.workers)
@@ -133,7 +143,7 @@ def main(argv=None):
                 lr, hr = next(it)
             lr, hr = lr.to(device, non_blocking=True), hr.to(device, non_blocking=True)
             with torch.autocast("cuda", dtype=torch.float16, enabled=amp):
-                z, c = encode_batch(ldm, lr, hr)
+                z, c = (lr, hr) if a.latents else encode_batch(ldm, lr, hr)
                 loss = diffusion_loss(ldm, z, c) / a.accum
             if not torch.isfinite(loss):
                 bad += 1
