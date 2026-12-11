@@ -35,7 +35,9 @@ def load_ldsr(checkpoint: str, device: str):
 
 def encode_batch(ldm, lr, hr):
     """Latents exactly as the sampler sees them: HR target and bilinear-upsampled LR condition."""
-    with torch.no_grad():
+    # The autoencoder overflows in fp16, so it always runs in fp32; only the UNet uses AMP.
+    with torch.no_grad(), torch.autocast("cuda", enabled=False):
+        lr, hr = lr.float(), hr.float()
         z = ldm.get_first_stage_encoding(ldm.first_stage_model.encode(hr))
         up = F.interpolate(lr, scale_factor=4, mode="bilinear", align_corners=False)
         c = ldm.first_stage_model.encode(up).sample()
@@ -63,10 +65,11 @@ def validate(ldm, loader, device, amp):
             for t_val in (50, 200, 400, 600, 800, 950):
                 t = torch.full((z.shape[0],), t_val, device=device, dtype=torch.long)
                 noise = torch.randn(z.shape, generator=g, device=device, dtype=z.dtype)
-                total += diffusion_loss(ldm, z, c, t, noise).item() * z.shape[0]
-                n += z.shape[0]
+                v = diffusion_loss(ldm, z, c, t, noise).item()
+                if math.isfinite(v):
+                    total, n = total + v * z.shape[0], n + z.shape[0]
     ldm.model.train()
-    return total / n
+    return total / n if n else float("nan")
 
 
 def main(argv=None):
@@ -84,12 +87,13 @@ def main(argv=None):
     p.add_argument("--val-every", type=int, default=500)
     p.add_argument("--workers", type=int, default=2)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--no-amp", action="store_true", help="train the UNet in fp32")
     a = p.parse_args(argv)
     assert a.crop % 8 == 0, "--crop must be a multiple of 8"
 
     torch.manual_seed(a.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    amp = device == "cuda"
+    amp = device == "cuda" and not a.no_amp
     a.out.mkdir(parents=True, exist_ok=True)
 
     model = load_ldsr(a.checkpoint, device)
@@ -117,7 +121,7 @@ def main(argv=None):
     history.append({"step": 0, "val_loss": base})
     print(f"step 0 | pretrained val loss {base:.5f}", flush=True)
 
-    step, t0, running = 0, time.time(), 0.0
+    step, t0, running, bad = 0, time.time(), 0.0, 0
     it = iter(dl)
     while step < a.steps:
         opt.zero_grad(set_to_none=True)
@@ -131,6 +135,11 @@ def main(argv=None):
             with torch.autocast("cuda", dtype=torch.float16, enabled=amp):
                 z, c = encode_batch(ldm, lr, hr)
                 loss = diffusion_loss(ldm, z, c) / a.accum
+            if not torch.isfinite(loss):
+                bad += 1
+                if bad > 20:
+                    raise RuntimeError("Loss is not finite; try --no-amp or a lower --lr")
+                continue
             scaler.scale(loss).backward()
             running += loss.item()
         scaler.unscale_(opt)
