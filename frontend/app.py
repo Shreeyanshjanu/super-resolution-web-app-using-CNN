@@ -239,18 +239,23 @@ def job_panel():
         with st.expander("Product and processing metadata"):
             st.json(cached["metadata"])
             st.json(job)
-        if "evaluation" not in cached or cached["evaluation_job_id"] != job_id:
+        if cached.get("evaluation_job_id") != job_id:
             with st.spinner("Computing evaluation metrics…"):
                 try:
                     cached["evaluation"] = api.evaluation(job_id)
-                    cached["evaluation_job_id"] = job_id
+                    cached.pop("evaluation_error", None)
                 except Exception as exc:
                     cached["evaluation"] = None
                     cached["evaluation_error"] = str(exc)
+                cached["evaluation_job_id"] = job_id
         if cached.get("evaluation"):
             render_evaluation_dashboard(cached["crop"], cached["result"], cached["evaluation"], job, api)
         elif cached.get("evaluation_error"):
             st.warning(f"Evaluation unavailable: {cached['evaluation_error']}")
+            if st.button("Retry evaluation", key=f"retry-eval-{job_id}"):
+                cached.pop("evaluation_job_id", None)
+                cached.pop("evaluation_error", None)
+                st.rerun()
     except Exception as exc:
         st.error(f"Could not display the result: {exc}")
 

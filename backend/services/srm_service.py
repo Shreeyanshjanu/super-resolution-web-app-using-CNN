@@ -24,13 +24,32 @@ class SRMService:
             start = perf_counter()
             previous_steps = self.model.config.denoiser_settings.sampling_steps
             self.model.config.denoiser_settings.sampling_steps = sampling_steps
+            hook = None
             try:
+                if progress_callback:
+                    # OpenSR calls the diffusion wrapper once per DDIM iteration.
+                    # Leave the final step to the pipeline after decoding and saving.
+                    iterations = 0
+                    last_report = start
+
+                    def report_step(module, inputs, output):
+                        nonlocal iterations, last_report
+                        iterations += 1
+                        done, step = divmod(iterations, sampling_steps)
+                        now = perf_counter()
+                        if step and done < plan["patches"] and now - last_report >= 1:
+                            progress_callback(done + step / sampling_steps, plan["patches"])
+                            last_report = now
+
+                    hook = self.model.model.model.register_forward_hook(report_step)
                 raw = super_resolve(
                     input_path=input_path, model=self.model, device=self.device,
                     max_patches=MAX_PATCHES, expected_patches=plan["patches"],
                     progress_callback=progress_callback,
                 )
             finally:
+                if hook is not None:
+                    hook.remove()
                 self.model.config.denoiser_settings.sampling_steps = previous_steps
             output = finish_output(raw, job_directory / "crop.tif", job_directory / "result.tif")
             import rasterio

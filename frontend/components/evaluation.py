@@ -98,9 +98,9 @@ def _render_comparison(crop_bytes: bytes, sr_bytes: bytes):
 
     if view_mode == "RGB composite":
         a, b, c = st.columns(3)
-        a.image(orig_png, caption="Original · 10 m", use_container_width=True)
-        b.image(bicubic_png, caption="Bicubic · 4× interpolation", use_container_width=True)
-        c.image(sr_png, caption="LDSR-S2 · 4× super-resolved estimate", use_container_width=True)
+        a.image(orig_png, caption="Original · 10 m", width="stretch")
+        b.image(bicubic_png, caption="Bicubic · 4× interpolation", width="stretch")
+        c.image(sr_png, caption="LDSR-S2 · 4× super-resolved estimate", width="stretch")
         st.caption("All three images use the same contrast stretch (2nd–98th percentile from the original). "
                     "LDSR-S2 output is a learned estimate on a 2.5 m output grid, not native 2.5 m imagery.")
     else:
@@ -113,9 +113,9 @@ def _render_comparison(crop_bytes: bytes, sr_bytes: bytes):
         nir_bic_png, _ = _array_to_png(np.ma.concatenate([nir_bicubic, nir_bicubic, nir_bicubic], axis=0), nir_limits)
         nir_sr_png, _ = _array_to_png(np.ma.concatenate([nir_sr, nir_sr, nir_sr], axis=0), nir_limits)
         a, b, c = st.columns(3)
-        a.image(nir_orig_png, caption="Original NIR · 10 m", use_container_width=True)
-        b.image(nir_bic_png, caption="Bicubic NIR · 4× interpolation", use_container_width=True)
-        c.image(nir_sr_png, caption="LDSR-S2 NIR · 4× estimate", use_container_width=True)
+        a.image(nir_orig_png, caption="Original NIR · 10 m", width="stretch")
+        b.image(nir_bic_png, caption="Bicubic NIR · 4× interpolation", width="stretch")
+        c.image(nir_sr_png, caption="LDSR-S2 NIR · 4× estimate", width="stretch")
         st.caption("NIR band (B08) shown as grayscale for all three. Same contrast limits applied.")
 
 
@@ -139,7 +139,7 @@ def _render_metrics(evaluation: dict):
             "RMSE": f"{rm['rmse']:.6f}" if rm["rmse"] is not None else "N/A",
             "MAE": f"{rm['mae']:.6f}" if rm["mae"] is not None else "N/A",
         })
-    st.dataframe(rows, use_container_width=True, hide_index=True)
+    st.dataframe(rows, width="stretch", hide_index=True)
 
 
 # Render the Band-wise Analysis tab.
@@ -159,7 +159,7 @@ def _render_band_analysis(evaluation: dict):
             "RMSE": "N/A — no reference",
             "MAE": "N/A — no reference",
         })
-    st.dataframe(rows, use_container_width=True, hide_index=True)
+    st.dataframe(rows, width="stretch", hide_index=True)
 
     st.markdown("#### Per-band reflectance distributions")
     spectral = evaluation["spectral"]
@@ -269,7 +269,7 @@ def _render_spatial(evaluation: dict):
             "HF energy": f"{avg_hfe:.6f}",
             "Local contrast": f"{avg_contrast:.4f}",
         })
-    st.dataframe(rows, use_container_width=True, hide_index=True)
+    st.dataframe(rows, width="stretch", hide_index=True)
 
     st.warning(sd["note"])
 
@@ -384,17 +384,21 @@ def _render_downloads(evaluation: dict, job: dict, api_client):
     st.subheader("Download Reports")
     st.caption("Download a text evaluation report containing all computed metrics and metadata.")
 
+    report_cache = st.session_state.get("evaluation_report_cache")
     if st.button("Download Evaluation Report", type="primary"):
         try:
             report_bytes = api_client.evaluation_report(job["job_id"])
-            st.download_button(
-                "Save report",
-                report_bytes,
-                file_name=f"{job['job_id']}_report.txt",
-                mime="text/plain",
-            )
+            report_cache = {"job_id": job["job_id"], "data": report_bytes}
+            st.session_state.evaluation_report_cache = report_cache
         except Exception as exc:
             st.error(f"Could not generate report: {exc}")
+    if report_cache and report_cache.get("job_id") == job["job_id"]:
+        st.download_button(
+            "Save report",
+            report_cache["data"],
+            file_name=f"{job['job_id']}_report.txt",
+            mime="text/plain",
+        )
 
     with st.expander("Evaluation data (JSON)"):
         st.json(evaluation)

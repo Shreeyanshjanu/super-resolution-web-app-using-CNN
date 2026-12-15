@@ -96,8 +96,13 @@ class JobManager:
                         message=f"Running {job['plan']['patches']} selected-area patches.")
         try:
             def progress(done, total):
-                self.update_job(job_id, patches_completed=done, progress=5 + int(90 * done / total),
-                                message=f"Completed patch {done} of {total}.")
+                completed = int(done)
+                steps = job.get("sampling_steps", 20)
+                step = round((done - completed) * steps)
+                message = (f"Patch {completed + 1} of {total} · Denoising step {step} of {steps}"
+                           if step else f"Completed patch {completed} of {total}.")
+                self.update_job(job_id, patches_completed=completed,
+                                progress=5 + round(90 * done / total), message=message)
             result = self.srm_service.process(
                 input_path=Path(job["input_path"]),
                 job_directory=object_directory(self.jobs_directory, job_id),

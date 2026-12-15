@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 
+from backend.routes.evaluation import router as evaluation_router
 from backend.routes.health import router as health
 from backend.routes.super_resolution import router
 from backend.services.job_manager import JobManager
@@ -30,3 +31,4 @@ async def lifespan(app):
 app=FastAPI(lifespan=lifespan)
 app.include_router(health)
 app.include_router(router)
+app.include_router(evaluation_router)

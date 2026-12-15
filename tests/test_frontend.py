@@ -97,3 +97,51 @@ class FrontendTests(RasterTestCase):
         app.run()
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state["sampling_steps"],100)
+
+    def test_evaluation_error_recovery_and_report_button(self):
+        from backend.services.evaluation_service import compute_evaluation
+        from inference.aoi import write_crop
+        from tests.test_api import StubService
+
+        plan = plan_crop(self.source, AOI())
+        crop_path, model_input = write_crop(self.source, self.root / "job", plan, [1, 2, 3, 4], 10000)
+        product = StubService().process(model_input, self.root / "job", plan)
+        crop_bytes = crop_path.read_bytes()
+        sr_bytes = Path(product["output_path"]).read_bytes()
+        completed_job = {
+            "job_id": "eval-job-1",
+            "filename": self.uploaded.name,
+            "status": "completed",
+            "progress": 100,
+            "patches_completed": 1,
+            "sampling_steps": 100,
+            "inference_seconds": 0.01,
+            "seconds_per_patch": 0.01,
+            "plan": plan,
+        }
+        evaluation = compute_evaluation(crop_bytes, sr_bytes, completed_job)
+
+        with patch("frontend.api_client.SRMApiClient.get_job", return_value=completed_job), \
+             patch("frontend.api_client.SRMApiClient.download_result", side_effect=lambda jid, p="sr": crop_bytes if p == "crop" else sr_bytes), \
+             patch("frontend.api_client.SRMApiClient.evaluation", side_effect=[RuntimeError("temporary failure"), evaluation]), \
+             patch("frontend.api_client.SRMApiClient.evaluation_report", return_value=b"REPORT"):
+            app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend/app.py"), default_timeout=20).run()
+            app.session_state["active_job"] = completed_job["job_id"]
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("Evaluation unavailable: temporary failure" in w.value for w in app.warning))
+
+            # Subsequent reruns must not crash with KeyError('evaluation_job_id').
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+
+            # Retry evaluation succeeds and keeps Save report mounted across reruns.
+            next(b for b in app.button if b.label == "Retry evaluation").click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            next(b for b in app.button if b.label == "Download Evaluation Report").click().run()
+            self.assertFalse(app.exception)
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("evaluation_report_cache", app.session_state)

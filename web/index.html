@@ -29,7 +29,7 @@
   <div class="layout">
     <aside class="sidebar">
       <nav class="steps" aria-label="Workflow">
-        <button class="step active" data-step="upload"><span class="step-num">1</span><span>Upload scene</span></button>
+        <button class="step active" data-step="upload"><span class="step-num">1</span><span>Choose scene</span></button>
         <button class="step" data-step="select" disabled><span class="step-num">2</span><span>Select area</span></button>
         <button class="step" data-step="run" disabled><span class="step-num">3</span><span>Process</span></button>
         <button class="step" data-step="results" disabled><span class="step-num">4</span><span>Results</span></button>
@@ -57,10 +57,54 @@
       <!-- STEP 1: UPLOAD -->
       <section class="view active" id="view-upload">
         <div class="view-head">
-          <h1>Upload a Sentinel-2 scene</h1>
-          <p class="muted">A 4-band GeoTIFF (B04 red, B03 green, B02 blue, B08 NIR) at 10 m. Only the area you select is processed.</p>
+          <h1>Choose a Sentinel-2 scene</h1>
+          <p class="muted">Upload a four-band GeoTIFF or find an area on the satellite map.</p>
         </div>
-        <div class="grid-2">
+        <div class="tabs">
+          <button class="tab active" id="source-upload" aria-pressed="true">Upload GeoTIFF</button>
+          <button class="tab" id="source-map" aria-pressed="false">Satellite map</button>
+        </div>
+        <div id="picker" class="grid-select" hidden>
+          <div class="panel">
+            <div id="picker-esri" class="map-stage" aria-label="Esri satellite map"></div>
+            <div id="picker-google" class="map-stage" aria-label="Google satellite map" hidden></div>
+            <p class="hint">Pan and zoom, then click the centre of your area. The outline is approximate. You can refine the crop on the next screen.</p>
+          </div>
+          <div class="panel">
+            <h3>Find imagery</h3>
+            <label class="field picker-field">Satellite view
+              <select id="map-provider">
+                <option value="esri">Esri World Imagery</option>
+                <option value="google">Google Maps Satellite</option>
+              </select>
+            </label>
+            <div id="google-setup" hidden>
+              <label class="field picker-field">Browser key (optional override)
+                <input id="maps-key" placeholder="Use configured local key" type="password" autocomplete="off" spellcheck="false">
+              </label>
+              <p class="hint">Leave blank to use the local browser key. Restrict keys to this site. Google usage charges may apply.</p>
+              <button class="btn" id="load-google">Enable Google Maps</button>
+            </div>
+            <p id="map-status" class="hint" role="status"></p>
+            <form id="locate">
+              <div class="form-row">
+                <label class="field">Latitude<input id="map-lat" type="number" step="any" min="-56" max="83" required value="12.823"></label>
+                <label class="field">Longitude<input id="map-lng" type="number" step="any" min="-180" max="180" required value="80.044"></label>
+              </div>
+              <button class="btn btn-block">Go to coordinates</button>
+            </form>
+            <label class="field picker-field">Area size
+              <select id="map-size">
+                <option value="128">1.28 × 1.28 km · 1 patch</option>
+                <option value="248">2.48 × 2.48 km · 4 patches</option>
+              </select>
+            </label>
+            <p class="hint">The map is for location only. We send the coordinates to Earth Search and fetch a recent low-cloud Sentinel-2 image from AWS. Dates and detail may differ from the map.</p>
+            <button id="fetch-scene" class="btn btn-primary btn-block">Get Sentinel-2 preview →</button>
+            <p id="fetch-status" class="hint" role="status"></p>
+          </div>
+        </div>
+        <div class="grid-2" id="upload-grid">
           <div class="panel">
             <label id="dropzone" class="dropzone" for="file-input">
               <input type="file" id="file-input" accept=".tif,.tiff" hidden>
@@ -101,6 +145,7 @@
           <h1>Select the area to enhance</h1>
           <p class="muted">Each 128×128 px block is one model patch. Smaller areas run faster.</p>
         </div>
+        <div id="capture-note" class="alert alert-warn" hidden></div>
         <div class="grid-select">
           <div class="panel canvas-panel">
             <div class="tabs" role="tablist">
@@ -215,6 +260,7 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/static/picker.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

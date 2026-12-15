@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.settings import MAX_PATCHES, MAX_UPLOAD_BYTES, SAMPLING_STEPS
 from backend.services.job_manager import QueueFullError
+from backend.services.satellite import MapSelection, SatelliteError, fetch_scene
 from backend.services.storage import remove_object
 from inference.aoi import AOI, inspect_raster, plan_crop, write_crop
 from inference.preview import create_preview
@@ -46,6 +47,41 @@ def public_job(job):
     return {k: v for k, v in job.items() if not k.endswith("_path")}
 
 
+def register_scene(store, scene_id, filename, digest, band_order, value_scale, acquisition=None):
+    directory = store.path(scene_id)
+    path = directory / "source.tif"
+    metadata = inspect_raster(path, band_order, value_scale)
+    preview = create_preview(path, directory / "preview.png", metadata["band_indexes"])
+    scene = dict(scene_id=scene_id, filename=filename, sha256=digest,
+                 size_bytes=path.stat().st_size, **metadata, **preview)
+    if acquisition:
+        scene["acquisition"] = acquisition
+    store.save(scene)
+    return scene
+
+
+@router.post("/scenes/from-map", status_code=201)
+def scene_from_map(request: Request, area: MapSelection):
+    store = request.app.state.scenes
+    scene_id = uuid4().hex
+    directory = store.path(scene_id)
+    directory.mkdir()
+    path = directory / "source.tif"
+    try:
+        info = fetch_scene(area, path)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        return register_scene(store, scene_id, info["item_id"] + ".tif", digest, "auto", 10000, info)
+    except SatelliteError as exc:
+        remove_object(store.directory, scene_id)
+        raise HTTPException(502, str(exc)) from exc
+    except (ValueError, rasterio.errors.RasterioError) as exc:
+        remove_object(store.directory, scene_id)
+        raise HTTPException(422, "Invalid satellite image. Choose another location.") from exc
+    except Exception:
+        remove_object(store.directory, scene_id)
+        raise
+
+
 @router.post("/scenes", status_code=201)
 def upload_scene(request: Request, file: UploadFile = File(...),
                  band_order: Literal["auto", "rgbn", "bgrn"] = Form("auto"),
@@ -68,12 +104,8 @@ def upload_scene(request: Request, file: UploadFile = File(...),
                 output.write(chunk)
         if total == 0:
             raise ValueError("Uploaded file is empty.")
-        metadata = inspect_raster(path, band_order, value_scale)
-        preview = create_preview(path, directory / "preview.png", metadata["band_indexes"])
-        scene = dict(scene_id=scene_id, filename=Path(file.filename).name,
-                     sha256=digest.hexdigest(), size_bytes=total, **metadata, **preview)
-        store.save(scene)
-        return scene
+        return register_scene(store, scene_id, Path(file.filename).name, digest.hexdigest(),
+                              band_order, value_scale)
     except (ValueError, rasterio.errors.RasterioError) as exc:
         remove_object(store.directory, scene_id)
         raise HTTPException(422, str(exc)) from exc

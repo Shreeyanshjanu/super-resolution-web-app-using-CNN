@@ -2,7 +2,7 @@
 
 Selected-area 4× super-resolution of Sentinel-2 L2A RGB + NIR imagery with the pretrained ESA **LDSR-S2** latent-diffusion model. A FastAPI backend runs the model on CPU (or GPU if available) and serves a built-in web interface.
 
-Upload a GeoTIFF → pick an area (center, drawn rectangle on a map or image, or pixel coordinates) → preview the patch budget → run → compare input vs. output with a before/after slider → download the 2.5 m-grid GeoTIFF and an evaluation report.
+Choose a location on a satellite map or upload a GeoTIFF → pick an area (center, drawn rectangle on a map or image, or pixel coordinates) → preview the patch budget → run → compare input vs. output with a before/after slider → download the 2.5 m-grid GeoTIFF and an evaluation report.
 
 ## Quick start (Windows)
 
@@ -38,6 +38,22 @@ Open <http://127.0.0.1:8000>. API docs: <http://127.0.0.1:8000/docs>. Only one t
 
 The previous Streamlit interface still works if you prefer it: run the backend as above, then `python -m streamlit run frontend/app.py` in a second terminal and open <http://localhost:8501>.
 
+## Start from a satellite map
+
+Open the built-in web app at <http://127.0.0.1:8000> and choose **Satellite map**.
+The Streamlit client still uses file uploads.
+
+1. Use Esri World Imagery without a Google key, or select Google Maps Satellite.
+2. Pan and click the centre of the area, or enter latitude and longitude and click **Go to coordinates**. The initial example is near Chennai, India.
+3. Choose 1.28 km (one patch) or 2.48 km (four patches). The outline is approximate since the actual square follows the native 10 m satellite grid.
+4. Click **Get Sentinel-2 preview**. Check the acquisition date and preview, optionally refine the area, then run super-resolution. Processing does not start automatically.
+
+For Google Maps, [enable the Maps JavaScript API](https://developers.google.com/maps/documentation/javascript/get-api-key) and use a dedicated browser key. [Restrict it](https://developers.google.com/maps/api-security-best-practices) to that API and your website addresses, e.g. `http://127.0.0.1:8000/*` and `http://localhost:8000/*`. For local use, put `SRM_GOOGLE_MAPS_KEY=your_browser_key` in the Git-ignored project `.env` file or set the environment variable. Select **Google Maps Satellite**, leave the field blank and click **Enable Google Maps**. The server provides this browser key only to local requests. A key entered in the field overrides it in the browser for the session. Browser keys are visible in network requests. Keep the file out of shared archives and restrict the key. Google billing may apply. For prototypes, try a [Google Maps Demo Key](https://developers.google.com/maps/documentation/javascript/demo-key).
+
+The basemap only locates the area. Its pixels are never used for inference. Map providers receive viewport requests. The server sends the selected coordinates to Earth Search and reads the corresponding [Sentinel-2 L2A cloud-optimized GeoTIFFs](https://github.com/Element84/earth-search/blob/main/docs/collections/sentinel-2-l2a.md) from AWS. The image can differ from the basemap in date, weather and detail. The source is Copernicus Sentinel-2 data. The app considers up to six low-cloud candidates from 40 recent catalog hits. It rejects incomplete crops or more than 5% flagged pixels in the local scene classification sample. This check can miss haze and clouds. RGB and NIR are scaled using catalog metadata, clipped to [0, 1] and stored at ×10,000. The AI output is an estimate.
+
+The optional live test `python -m tests.map_smoke` uses Edge, Playwright, the public imagery services and an isolated demo processor. It uses Esri by default. Set `SRM_TEST_GOOGLE=1` to test the configured browser key with Google Maps instead.
+
 ## Troubleshooting
 
 Run `python -m scripts.doctor` first. It checks the Python version, packages, checkpoint, storage lock and port and prints the fix for each problem.
@@ -68,7 +84,7 @@ The 300 existing prepared test TIFFs have no CRS. They can exercise the CPU crop
 
 ## CPU workflow
 
-The model configuration remains **128×128 inputs, factor 4, overlap 8, batch size 1, and num_workers 0**. Reconstruction now defaults to **100 sampling steps**, matching the upstream default. Choose Detailed (100), Balanced (50), or Quick preview (20) in the sidebar. Each job saves and uses its own selection, including after a restart.
+The model configuration remains **128×128 inputs, factor 4, overlap 8, batch size 1, and num_workers 0**. The web app starts with **Quick (20 steps)** on CPU. Check the area first, then choose Balanced (50) or Detailed (100) for a longer run. GPU, Streamlit and API defaults remain at 100. During processing, the app reports denoising steps within each patch. Each job saves and uses its own selection, including after a restart.
 
 100 steps performs five times as many denoising iterations as the original preview setting. It takes longer and may produce better reconstructed detail, but more steps do not guarantee better accuracy for every scene. Existing outputs must be regenerated; changing the selector does not alter a finished TIFF. Restart FastAPI after updating this code to enable the new options.
 
@@ -177,7 +193,7 @@ Optional browser test (requires installed Microsoft Edge): install `requirements
 
 A denser 2.5 m output grid is a learned estimate, not a native 2.5 m observation. Existing saved demo evaluation scored slightly below bicubic (PSNR 18.120 vs 18.346 dB; SSIM 0.37530 vs 0.39278) under the original histogram-matched cross-sensor evaluation. Do not infer quality improvement from sharper previews. Validate more registered reference tiles and report uncertainty before making scientific claims.
 
-The default was increased from 20 to 100 to prioritize reconstruction over CPU runtime. The pretrained weights and model architecture are unchanged. Lower-step modes remain available for previews.
+The pretrained weights and model architecture are unchanged. Lower-step modes remain available for previews.
 
 LDSR-S2 sampling is stochastic. The current app does not fix random seeds, so repeated jobs need not be pixel-identical even with the same inputs and settings. The benchmark CLI accepts `--seed` (default 42) for controlled comparisons.
 

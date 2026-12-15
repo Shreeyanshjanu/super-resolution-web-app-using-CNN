@@ -1,7 +1,7 @@
 from __future__ import annotations
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from filelock import FileLock, Timeout
@@ -13,7 +13,7 @@ from backend.routes.super_resolution import router as sr_router
 from backend.services.job_manager import JobManager
 from backend.services.srm_service import SRMService
 from backend.services.storage import SceneStore
-from backend.settings import DATA_ROOT, DEMO_MODE, MAX_PENDING_JOBS, MAX_UPLOAD_BYTES, WEB_ROOT
+from backend.settings import PROJECT_ROOT, DATA_ROOT, DEMO_MODE, MAX_PENDING_JOBS, MAX_UPLOAD_BYTES, WEB_ROOT
 
 
 class UploadLimit:
@@ -78,6 +78,28 @@ app.include_router(health_router)
 app.include_router(sr_router)
 app.include_router(evaluation_router)
 app.include_router(previews_router)
+
+
+@app.get("/api/maps/browser-key", include_in_schema=False)
+def maps_browser_key(request: Request):
+    """Only the local picker may request this optional public browser credential."""
+    from os import environ
+
+    headers = {"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin"}
+    if (not request.client or request.client.host not in {"127.0.0.1", "::1"}
+            or request.url.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or request.headers.get("x-srm-picker") != "1"
+            or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+        return JSONResponse({"detail": "Local access only."}, 403, headers=headers)
+    key = environ.get("SRM_GOOGLE_MAPS_KEY", "").strip()
+    config = PROJECT_ROOT / ".env"
+    if not key and config.is_file():
+        for line in config.read_text(encoding="utf-8-sig").splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == "SRM_GOOGLE_MAPS_KEY":
+                key = value.strip().strip("'").strip('"')
+                break
+    return JSONResponse({"key": key}, headers=headers)
 
 
 @app.get("/api")

@@ -1,6 +1,7 @@
+from io import BytesIO, TextIOWrapper
 from types import SimpleNamespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import rasterio
@@ -31,6 +32,53 @@ class QualityTests(RasterTestCase):
                 with rasterio.open(self.source) as product:
                     self.assertEqual(product.tags()["sampling_steps"],str(steps))
         self.assertEqual(observed,[20,100,50])
+
+    def test_redirected_windows_pipeline_logs(self):
+        from inference.geospatial import super_resolve
+
+        for errors in ("surrogateescape", "strict"):
+            stream = TextIOWrapper(BytesIO(), encoding="cp1252", errors=errors)
+            with self.subTest(errors=errors), patch("sys.stdout", stream), \
+                 patch("inference.geospatial.large_file_processing") as pipeline:
+                pipeline.return_value.image_meta = {"image_windows": [1]}
+                pipeline.return_value.run.side_effect = lambda: print("\U0001f4c4") or self.source
+                self.assertEqual(super_resolve(self.source, Mock(), "cpu", max_patches=100), self.source)
+                stream.flush()
+                self.assertIn(b"\\U0001f4c4", stream.buffer.getvalue())
+
+    def test_pipeline_releases_input_before_job_cleanup(self):
+        import torch
+        from inference.geospatial import super_resolve
+        from tests.helpers import make_raster
+
+        source = make_raster(self.root / "patch.tif", 128, 128)
+        output = super_resolve(source, torch.nn.Upsample(scale_factor=4), "cpu")
+        self.assertTrue(output.is_file())
+        source.rename(self.root / "released.tif")
+
+    def test_step_progress_and_hook_cleanup_on_failure(self):
+        model = Mock()
+        model.config.denoiser_settings.sampling_steps = 100
+        register = model.model.model.register_forward_hook
+        reports = []
+
+        def infer(**kwargs):
+            hook = register.call_args.args[0]
+            for _ in range(21):
+                hook(None, None, None)
+            raise RuntimeError("interrupted")
+
+        with patch("backend.services.srm_service.load_model", return_value=(model, "cpu")), \
+             patch("backend.services.srm_service.perf_counter", side_effect=range(22)), \
+             patch("inference.geospatial.super_resolve", side_effect=infer):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                SRMService().process(self.source, self.root, {"patches": 2},
+                                     lambda done, total: reports.append((done, total)), 20)
+        self.assertEqual(reports[0], (0.05, 2))
+        self.assertEqual(reports[-1], (1.05, 2))
+        self.assertNotIn((1, 2), reports)
+        register.return_value.remove.assert_called_once()
+        self.assertEqual(model.config.denoiser_settings.sampling_steps, 100)
 
     def test_failed_inference_restores_sampling_steps(self):
         model=SimpleNamespace(config=SimpleNamespace(denoiser_settings=SimpleNamespace(sampling_steps=100)))

@@ -66,6 +66,9 @@
     try {
       const h = await api("/api/health");
       state.info = h.model;
+      if (!h.model.demo && h.model.device === "cpu" && !state.qualityChosen) {
+        selectQuality($('#quality [data-steps="20"]'));
+      }
       const demo = !!h.model.demo;
       chip.className = `chip ${demo ? "chip-warn" : "chip-ok"}`;
       text.textContent = demo ? "Demo mode (bicubic)" : `Model ready · ${h.model.device.toUpperCase()}`;
@@ -121,6 +124,13 @@
 
   function loadScene(scene) {
     state.scene = scene;
+    state.plan = null;
+    const note = $("#capture-note");
+    note.hidden = !scene.acquisition;
+    if (scene.acquisition) {
+      const a = scene.acquisition;
+      note.textContent = `Copernicus Sentinel-2 · ${a.acquired.slice(0, 10)} · ${a.obscured_percent}% flagged by cloud, shadow or invalid-pixel checks. Verify the preview before processing.`;
+    }
     const geo = !!scene.crs;
     $("#scene-card").innerHTML = `
       <div class="scene-card">
@@ -148,14 +158,21 @@
 
   // ---------- selection ----------
   const stage = $("#image-stage"), img = $("#scene-preview"), box = $("#sel-box"), mapStage = $("#map-stage");
-  const geo = () => !!(state.scene && state.scene.crs && state.scene.preview_bounds_wgs84);
+  const geo = () => !!(window.L && state.scene && state.scene.crs && state.scene.preview_bounds_wgs84);
 
   function setupSelection() {
     const s = state.scene;
     img.src = `/api/scenes/${s.scene_id}/preview`;
     stage.hidden = geo(); mapStage.hidden = !geo();
     if (geo()) initMap();
-    setMode("center");
+    if (s.acquisition && s.width > PATCH) {
+      $("#px-x").value = $("#px-y").value = 0;
+      $("#px-w").value = s.width;
+      $("#px-h").value = s.height;
+      setMode("pixel");
+    } else {
+      setMode("center");
+    }
   }
 
   function setMode(mode) {
@@ -332,11 +349,15 @@
       ? "Demo mode uses bicubic interpolation, so quality has no effect."
       : `≈ ${t} min per patch on a typical laptop CPU. More steps can add detail, but don't guarantee accuracy.`;
   }
-  $$("#quality button").forEach((b) => b.addEventListener("click", () => {
+  function selectQuality(b) {
     state.steps = Number(b.dataset.steps);
     $$("#quality button").forEach((x) => x.classList.toggle("active", x === b));
     updateQualityHint();
     if (state.plan) renderPlan(state.plan);
+  }
+  $$("#quality button").forEach((b) => b.addEventListener("click", () => {
+    state.qualityChosen = true;
+    selectQuality(b);
   }));
 
   // ---------- run ----------
@@ -366,16 +387,25 @@
     highlightJob();
     let job;
     try { job = await api(`/api/jobs/${jobId}`); } catch (e) { toast(e.message, "error"); return; }
+    if (state.jobId !== jobId) return;
     if (job.status === "completed") { showResults(job); return; }
     enableStep("run"); go("run"); renderRun(job);
     if (job.status === "failed") return;
+    let pending = false;
     state.poll = setInterval(async () => {
+      if (pending) return;
+      pending = true;
       try {
         const j = await api(`/api/jobs/${jobId}`);
+        if (state.jobId !== jobId) return;
         renderRun(j);
         if (j.status === "completed") { stopPolling(); refreshJobs(); toast("Super-resolution finished.", "ok"); showResults(j); }
         if (j.status === "failed") { stopPolling(); refreshJobs(); }
-      } catch {}
+      } catch {
+        if (state.jobId === jobId) $("#run-message").textContent = "Connection interrupted. Retrying…";
+      } finally {
+        pending = false;
+      }
     }, 2000);
     state.timer = setInterval(() => renderTimer(state.job), 1000);
   }
@@ -398,8 +428,8 @@
     $("#run-size").textContent = job.plan ? `${job.plan.output_width}×${job.plan.output_height}` : "—";
     $("#run-id").textContent = job.job_id.slice(0, 8);
     const bar = $("#progress-bar");
-    // A single patch gives no intermediate progress, so animate instead of sitting at 5%.
-    const indet = job.status === "processing" && (job.patches_completed ?? 0) === 0;
+    // Animate during model setup until measurable progress arrives.
+    const indet = job.status === "processing" && (job.progress ?? 0) <= 5;
     bar.classList.toggle("indeterminate", indet);
     bar.style.width = indet ? "" : `${job.progress ?? 0}%`;
     bar.style.background = job.status === "failed" ? "var(--err)" : "";
@@ -566,6 +596,11 @@
   });
   $("#job-list").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.classList.contains("job-item")) openJob(ev.target.dataset.id); });
   $("#refresh-jobs").addEventListener("click", refreshJobs);
+
+  window.setupSatellitePicker(api, (scene) => {
+    loadScene(scene);
+    go("select");
+  });
 
   // ---------- boot ----------
   (async function boot() {

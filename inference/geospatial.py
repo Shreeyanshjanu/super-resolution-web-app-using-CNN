@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from opensr_utils.pipeline import large_file_processing
@@ -53,6 +54,14 @@ def super_resolve(
     print(f"Device: {device}")
     print(f"Debug : {debug}")
 
+    # OpenSR prints Unicode symbols even when Windows redirects logs to cp1252.
+    stream = sys.stdout
+    if getattr(stream, "errors", None) in ("strict", "surrogateescape") and hasattr(stream, "reconfigure"):
+        try:
+            "📄".encode(stream.encoding)
+        except UnicodeEncodeError:
+            stream.reconfigure(errors="backslashreplace")
+
     job = large_file_processing(
         root=str(input_path),
         model=model,
@@ -102,7 +111,12 @@ def super_resolve(
         predict_step.completed = 0
         job.model.predict_step = predict_step
 
-    output_path = job.run()
+    try:
+        output_path = job.run()
+    finally:
+        # With zero workers, OpenSR caches raster handles in this process.
+        # run() replaces the datamodule, so close its current dataset here.
+        job.datamodule.dataset.close()
 
     print(f"SR output: {output_path}")
 
